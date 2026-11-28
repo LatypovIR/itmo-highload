@@ -1,0 +1,116 @@
+x-broker-env: &broker-env
+  CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+  KAFKA_PROCESS_ROLES: broker,controller
+  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
+  KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,HOST://:9094
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,HOST:PLAINTEXT
+  KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+  KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+  KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: 3
+  KAFKA_LOG_DIRS: /var/lib/kafka/data
+  KAFKA_HEAP_OPTS: -Xms192m -Xmx384m
+
+x-broker: &broker
+  image: apache/kafka:4.1.1
+  healthcheck:
+    test: ["CMD", "/opt/kafka/bin/kafka-broker-api-versions.sh", "--bootstrap-server", "localhost:9092"]
+    start_period: 45s
+
+x-worker: &worker
+  image: ddia-hw-3-worker:local
+  pull_policy: never
+  depends_on:
+    topics: {condition: service_completed_successfully}
+
+x-producer: &producer
+  <<: *worker
+  command: python producer.py
+  environment:
+    RATE: ${RATE:-30}
+    KEY_MODE: ${KEY_MODE:-user_id}
+  stop_grace_period: 6m
+
+x-consumer: &consumer
+  <<: *worker
+  command: python consumer.py
+  environment:
+    PROCESSING_DELAY_MS: ${PROCESSING_DELAY_MS:-25}
+  volumes: [db:/data]
+
+services:
+  kafka-1:
+    <<: *broker
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: 1
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-1:9092,HOST://localhost:19092
+    ports: ["127.0.0.1:19092:9094"]
+    volumes: [kafka1:/var/lib/kafka/data]
+
+  kafka-2:
+    <<: *broker
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: 2
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-2:9092,HOST://localhost:29092
+    ports: ["127.0.0.1:29092:9094"]
+    volumes: [kafka2:/var/lib/kafka/data]
+
+  kafka-3:
+    <<: *broker
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: 3
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-3:9092,HOST://localhost:39092
+    ports: ["127.0.0.1:39092:9094"]
+    volumes: [kafka3:/var/lib/kafka/data]
+
+  topics:
+    image: apache/kafka:4.1.1
+    depends_on:
+      kafka-1: {condition: service_healthy}
+      kafka-2: {condition: service_healthy}
+      kafka-3: {condition: service_healthy}
+    entrypoint: /bin/sh -ec
+    command:
+      - |
+        for topic in events events.dlt; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-1:9092 --create --if-not-exists \
+            --topic "$$topic" --partitions 3 --replication-factor 3 --config min.insync.replicas=2
+        done
+
+  producer-1:
+    <<: *producer
+    build: .
+    hostname: producer-1
+  producer-2:
+    <<: *producer
+    hostname: producer-2
+  producer-3:
+    <<: *producer
+    hostname: producer-3
+
+  consumer-1:
+    <<: *consumer
+    hostname: consumer-1
+  consumer-2:
+    <<: *consumer
+    hostname: consumer-2
+  consumer-3:
+    <<: *consumer
+    hostname: consumer-3
+
+  verify:
+    <<: *worker
+    profiles: [tools]
+    entrypoint: ["python", "verify.py"]
+    environment:
+      GITHUB_LOGIN: ${GITHUB_LOGIN:-LatypovIR}
+    volumes: [db:/data]
+
+volumes:
+  kafka1:
+  kafka2:
+  kafka3:
+  db:
