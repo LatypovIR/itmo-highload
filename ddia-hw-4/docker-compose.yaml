@@ -1,0 +1,82 @@
+x-hadoop: &hadoop
+  image: ddia-hw4-hadoop:local
+  pull_policy: never
+
+x-datanode: &datanode
+  <<: *hadoop
+  command: hdfs datanode
+  depends_on: [namenode]
+
+services:
+  namenode:
+    <<: *hadoop
+    build: ./hadoop
+    command: /work/namenode.sh
+    volumes: [namenode:/data]
+
+  dn1:
+    <<: *datanode
+    hostname: dn1
+    volumes: [dn1:/data]
+  dn2:
+    <<: *datanode
+    hostname: dn2
+    volumes: [dn2:/data]
+  dn3:
+    <<: *datanode
+    hostname: dn3
+    volumes: [dn3:/data]
+
+  resourcemanager:
+    <<: *hadoop
+    command: yarn resourcemanager
+  nodemanager:
+    <<: *hadoop
+    command: yarn nodemanager
+    depends_on: [resourcemanager]
+
+  hdfs-init:
+    <<: *hadoop
+    command: /work/init.sh
+    depends_on: [dn1, dn2, dn3]
+
+  ch-init:
+    image: alpine:3.23
+    command: sh /work/prepare.sh
+    volumes: [./clickhouse:/work:ro, ch-init:/init]
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8.14.39
+    depends_on:
+      ch-init: {condition: service_completed_successfully}
+    environment:
+      CLICKHOUSE_PASSWORD_FILE: /docker-entrypoint-initdb.d/.default
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+      CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS: "1"
+    ports: ["127.0.0.1:8123:8123", "127.0.0.1:9000:9000"]
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+      - ch-init:/docker-entrypoint-initdb.d:ro
+      - ./clickhouse:/work:ro
+
+  redis:
+    image: redis:7.4.2-alpine
+    command: redis-server --appendonly yes --maxmemory 64mb --maxmemory-policy noeviction
+    volumes: [redis:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+
+  redis-load:
+    build: ./redis
+    depends_on:
+      redis: {condition: service_healthy}
+
+volumes:
+  ch-init:
+  clickhouse:
+  redis:
+  namenode:
+  dn1:
+  dn2:
+  dn3:
